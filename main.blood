@@ -1,0 +1,139 @@
+namespace ce_kindly
+
+priv fn emit(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(s) catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("ce-kindly: stdout write error")
+    }
+}
+
+priv fn detect_node_name() -> str needs { std.sys.Env, std.sys.Process } {
+    let env_node = env_or("CE_NODE_NAME", "")
+    if !env_node.is_empty() {
+        return env_node
+    }
+    let cmd = std.sys.command("hostname")
+    cmd.args.push("-s")
+    cmd.timeout_ns = 1500000000
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return "mesh-node",
+        std.sys.Nonzero { .. } => return "mesh-node",
+    }
+    let h = ascii_lower(out.stdout.trim())
+    if h.is_empty() {
+        return "mesh-node"
+    }
+    h
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let home_dir = env_or("HOME", ".")
+        let bind_host = env_or("CE_KINDLY_HOST", "127.0.0.1")
+        let port_str = env_or("CE_KINDLY_PORT", "19848")
+        let host_node = detect_node_name()
+        let policy_mode = env_or("CE_KINDLY_POLICY", "auto")
+        let state_dir = env_or("CE_KINDLY_STATE", std.path.join(home_dir, ".local/state/ce-kindly"))
+        let llm_env_url = env_or("CE_KINDLY_LLM_URL", "")
+        let llm_token_file = env_or("CE_KINDLY_LLM_TOKEN_FILE", "")
+        let owner_seal = load_or_create_owner_seal(home_dir)
+
+        let op = if !args.is_empty() { args[0].clone() } else { "serve" }
+        if op == "--help" || op == "-h" || op == "help" {
+            emit("CE-Net Pure Blood 0.0.26 Kindly Concierge (cell:ce.kindly@1.0.0, ce://kindly, MIT)\n")
+            emit("Usage:\n")
+            emit("  ce-kindly-http serve [--host 127.0.0.1] [--port 19848] [--state DIR]\n")
+            emit("  ce-kindly-http health | descriptor | mcp-tools | review-queue | ls\n")
+            emit("  ce-kindly-http owner-proof-digest --proof-ref <owner-ed25519:...>\n")
+            return 0
+        }
+
+        let proof_ref_arg = ""
+        let i: u64 = 1
+        while i < args.len() {
+            let a = args[i]
+            if a == "--host" && i + 1 < args.len() {
+                bind_host = args[i + 1].clone()
+                i += 2
+            } else if a == "--port" && i + 1 < args.len() {
+                port_str = args[i + 1].clone()
+                i += 2
+            } else if a == "--state" && i + 1 < args.len() {
+                state_dir = args[i + 1].clone()
+                i += 2
+            } else if a == "--policy" && i + 1 < args.len() {
+                policy_mode = args[i + 1].clone()
+                i += 2
+            } else if a == "--proof-ref" && i + 1 < args.len() {
+                proof_ref_arg = args[i + 1].clone()
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+
+        let port_u64 = parse_u64_or(port_str, 19848)
+        let port = if port_u64 == 0 || port_u64 > 65535 { DEFAULT_PORT } else { port_u64.to_u16() }
+
+        let cfg = ServerConfig {
+            host_node: move host_node,
+            home_dir: home_dir.clone(),
+            state_dir: state_dir.clone(),
+            requests_file: std.path.join(state_dir, "requests.jsonl"),
+            review_queue_file: std.path.join(state_dir, "review_queue.jsonl"),
+            agent_results_ledger: std.path.join(home_dir, "ce-files/Agent-Results/Kindly-Owner-Review-Queue.jsonl"),
+            owner_seal: owner_seal.clone(),
+            llm_env_url: llm_env_url.clone(),
+            llm_token_file: llm_token_file.clone(),
+            policy_mode: move policy_mode,
+            port: port,
+        }
+
+        if op == "descriptor" {
+            emit("${descriptor_json()}\n")
+            return 0
+        }
+        if op == "mcp-tools" {
+            emit("${mcp_tools_json()}\n")
+            return 0
+        }
+        if op == "health" {
+            let snap = load_snapshot(cfg)
+            emit("${health_json(snap)}\n")
+            return 0
+        }
+        if op == "review-queue" {
+            let rq = load_records_jsonl(cfg.review_queue_file)
+            emit("${std.json.encode(rq)}\n")
+            return 0
+        }
+        if op == "ls" {
+            let reqs = load_records_jsonl(cfg.requests_file)
+            emit("${std.json.encode(reqs)}\n")
+            return 0
+        }
+        if op == "owner-proof-digest" {
+            if proof_ref_arg.trim().is_empty() {
+                std.sys.Stdio.eprintln("ce-kindly: --proof-ref required")
+                return 2
+            }
+            let dig = compute_owner_proof_digest(OWNER_DID_CANONICAL, proof_ref_arg.trim(), cfg.owner_seal)
+            emit("${dig}\n")
+            return 0
+        }
+
+        // Default: serve 16-worker native HTTP/1.1 daemon (fail-closed loopback-only & sacred-workstation guard)
+        if !is_loopback_host(bind_host) {
+            std.sys.Stdio.eprintln("ce-kindly-blood: refused non-loopback host '${bind_host}' (fail-closed loopback-only)")
+            return 2
+        }
+        if cfg.policy_mode == "workstation" || is_sacred_workstation(cfg.host_node) {
+            std.sys.Stdio.eprintln("ce-kindly-blood: refused daemon start on sacred workstation (use lightweight ce-kindly CLI only)")
+            return 2
+        }
+
+        provide { std.tasks.PoolTasks } {
+            return serve_http(cfg)
+        }
+    }
+}

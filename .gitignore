@@ -1,0 +1,8 @@
+.blood-db/
+bin/
+*.bak
+*.log
+*.tmp
+state/
+data/
+.DS_Store

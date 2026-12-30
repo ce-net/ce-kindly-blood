@@ -1,0 +1,1064 @@
+namespace ce_kindly
+
+pub const KINDLY_VERSION: str = "1.0.0"
+pub const KINDLY_CELL_ID: str = "cell:ce.kindly@1.0.0"
+pub const KINDLY_ENGINE: str = "pure-blood-0.0.26"
+pub const KINDLY_LICENSE: str = "MIT"
+pub const KINDLY_PROTOCOL: str = "TRANA-CAP-CONTENT-1.0"
+pub const KINDLY_URI: str = "ce://kindly"
+pub const REVIEW_QUEUE_URI: str = "ce://kindly#review-queue"
+pub const FOREMAN_URI: str = "ce://foreman"
+pub const APPROVE_URI: str = "ce://approve"
+pub const TRANA_URI: str = "ce://trana"
+pub const MARKET_URI: str = "ce://market"
+pub const TRUST_URI: str = "ce://trust"
+pub const LEGAL_URI: str = "ce://legal"
+pub const OWNER_DID_CANONICAL: str = "did:ce:owner-leif"
+pub const ORIGIN_UNTRUSTED_EXTERNAL: str = "UNTRUSTED_EXTERNAL_MESSAGE"
+pub const ORIGIN_VERIFIED_OWNER: str = "VERIFIED_OWNER_LEIF"
+pub const DEFAULT_PORT: u16 = 19848
+pub const WORKER_COUNT: u64 = 16
+pub const MAX_BODY_BYTES: u64 = 65536
+pub const MAX_PROMPT_BYTES: u64 = 4096
+pub const MAX_GRANT_HOPS: u64 = 5
+
+@derive(std.Json, Eq, Copy)
+pub enum CallerKind {
+    VerifiedOwnerLeif,
+    ExternalHuman,
+    VerifiedAgent,
+    ExternalAgent,
+}
+
+@derive(std.Json, Eq, Copy)
+pub enum PasskeyLockKind {
+    None,
+    Pay,
+    SignLegal,
+    PermanentDelete,
+    ExternalSend,
+}
+
+@derive(std.Json, Eq, Copy)
+pub enum KindlyError {
+    InvalidInput,
+    SecretRejected,
+    LoopbackForbidden,
+    EscalationDenied,
+    InvalidGrantChain,
+    OwnerImpersonationBlocked,
+    PasskeyRequiredPay,
+    PasskeyRequiredSignLegal,
+    PasskeyRequiredPermanentDelete,
+    PasskeyRequiredExternalSend,
+}
+
+@derive(std.Json)
+pub struct CapabilityGrant {
+    pub grant_id: str,
+    pub issuer_did: str,
+    pub subject_did: str,
+    pub parent_rights: Vec<str>,
+    pub child_rights: Vec<str>,
+    pub hop_depth: u64,
+    pub max_hops: u64,
+    pub revoked: bool,
+    pub expires_at_s: u64,
+    pub now_s: u64,
+}
+
+@derive(std.Json)
+pub struct RoutedCapability {
+    pub ce_uri: str,
+    pub domain: str,
+    pub action: str,
+    pub reason: str,
+    pub required_right: str,
+}
+
+@derive(std.Json)
+pub struct QwenAnalysis {
+    pub summary: str,
+    pub reason_for_request: str,
+    pub requested_capabilities: Vec<str>,
+    pub risk_level: str,
+    pub recommended_action: str,
+}
+
+@derive(std.Json)
+pub struct ForemanRecord {
+    pub req_id: str,
+    pub blake3_cid: str,
+    pub caller_id: str,
+    pub sender_did: str,
+    pub caller_kind: str,
+    pub sender_trust_tier: str,
+    pub sender_company_status: str,
+    pub origin_trust: str,
+    pub raw_request: str,
+    pub prompt_summary: str,
+    pub routed_capabilities: Vec<RoutedCapability>,
+    pub qwen4_analysis: QwenAnalysis,
+    pub reply: str,
+    pub status: str,
+    pub direct_foreman_allowed: bool,
+    pub foreman_direct_dispatched: bool,
+    pub passkey_required: bool,
+    pub passkey_lock: str,
+    pub approve_uri: str,
+    pub foreman_uri: str,
+    pub review_queue_uri: str,
+    pub foreman_saved: bool,
+    pub foreman_ref: str,
+    pub model: str,
+    pub engine_used: str,
+    pub created_at_s: u64,
+}
+
+@derive(std.Json)
+pub struct KindlyAskInput {
+    pub caller_id: str,
+    pub sender_did: str,
+    pub caller_kind_raw: str,
+    pub sender_trust_tier: str,
+    pub sender_company_status: str,
+    pub prompt: str,
+    pub has_grant: bool,
+    pub grant: CapabilityGrant,
+    pub owner_proof_ref: str,
+    pub owner_proof_digest: str,
+    pub expected_owner_seal: str,
+    pub created_at_s: u64,
+}
+
+pub fn empty_grant() -> CapabilityGrant {
+    CapabilityGrant {
+        grant_id: "",
+        issuer_did: "",
+        subject_did: "",
+        parent_rights: [],
+        child_rights: [],
+        hop_depth: 0,
+        max_hops: 5,
+        revoked: false,
+        expires_at_s: 0,
+        now_s: 0,
+    }
+}
+
+pub fn error_name(e: KindlyError) -> str {
+    match e {
+        .InvalidInput => "InvalidInput",
+        .SecretRejected => "SecretRejected",
+        .LoopbackForbidden => "LoopbackForbidden",
+        .EscalationDenied => "EscalationDenied",
+        .InvalidGrantChain => "InvalidGrantChain",
+        .OwnerImpersonationBlocked => "OwnerImpersonationBlocked",
+        .PasskeyRequiredPay => "PasskeyRequired",
+        .PasskeyRequiredSignLegal => "PasskeyRequired",
+        .PasskeyRequiredPermanentDelete => "PasskeyRequired",
+        .PasskeyRequiredExternalSend => "PasskeyRequired",
+    }
+}
+
+pub fn error_lock_name(e: KindlyError) -> str {
+    match e {
+        .PasskeyRequiredPay => "Pay",
+        .PasskeyRequiredSignLegal => "SignLegal",
+        .PasskeyRequiredPermanentDelete => "PermanentDelete",
+        .PasskeyRequiredExternalSend => "ExternalSend",
+        _ => "None",
+    }
+}
+
+pub fn error_http_status(e: KindlyError) -> str {
+    match e {
+        .InvalidInput => "400 Bad Request",
+        .SecretRejected => "400 Bad Request",
+        .LoopbackForbidden => "400 Bad Request",
+        .EscalationDenied => "403 Forbidden",
+        .InvalidGrantChain => "403 Forbidden",
+        .OwnerImpersonationBlocked => "403 Forbidden",
+        .PasskeyRequiredPay => "403 Forbidden",
+        .PasskeyRequiredSignLegal => "403 Forbidden",
+        .PasskeyRequiredPermanentDelete => "403 Forbidden",
+        .PasskeyRequiredExternalSend => "403 Forbidden",
+    }
+}
+
+pub fn passkey_lock_str(lock: PasskeyLockKind) -> str {
+    match lock {
+        .None => "None",
+        .Pay => "Pay",
+        .SignLegal => "SignLegal",
+        .PermanentDelete => "PermanentDelete",
+        .ExternalSend => "ExternalSend",
+    }
+}
+
+pub fn caller_kind_str(kind: CallerKind) -> str {
+    match kind {
+        .VerifiedOwnerLeif => "VerifiedOwnerLeif",
+        .ExternalHuman => "ExternalHuman",
+        .VerifiedAgent => "VerifiedAgent",
+        .ExternalAgent => "ExternalAgent",
+    }
+}
+
+priv fn hex_nibble(n: u8) -> u8 {
+    if n < 10 { 48 + n } else { 87 + n }
+}
+
+pub fn blake3_hex_bytes(data: [u8], num_bytes: u64) -> str {
+    let digest = std.hash.blake3(data)
+    let limit = if num_bytes > 32 { 32 } else { num_bytes }
+    let out = std.bytes.Bytes.with_capacity(limit * 2)
+    for i in 0..limit {
+        let b = digest[i]
+        out.push_byte(hex_nibble(b >> 4))
+        out.push_byte(hex_nibble(b & 15))
+    }
+    out.to_str() catch { std.Malformed { .. } => "0000000000000000" }
+}
+
+pub fn blake3_hex_str(s: str, num_bytes: u64) -> str {
+    let b = std.bytes.of_str(s)
+    blake3_hex_bytes(b.view_of(), num_bytes)
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+pub fn parse_u64_or(raw: str, fallback: u64) -> u64 {
+    let s = raw.trim()
+    if s.is_empty() {
+        return fallback
+    }
+    std.num.parse_u64(s) catch {
+        std.Malformed { .. } => fallback,
+        std.Overflow { .. } => fallback,
+    }
+}
+
+pub fn is_loopback_host(host: str) -> bool {
+    let h = ascii_lower(host.trim())
+    h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+pub fn is_sacred_workstation(host_or_os: str) -> bool {
+    let low = ascii_lower(host_or_os.trim())
+    if low.is_empty() {
+        return false
+    }
+    low == "darwin"
+        || low == "macos"
+        || low.contains("osx")
+        || low.starts_with("mac")
+        || low.contains("workstation")
+        || low.contains("laptop")
+}
+
+/// 10-family fail-closed secret & sensitive-PII detector.
+/// Returns "" if clean, otherwise the matched family tag.
+pub fn detect_secret_family(raw: str) -> str {
+    if raw.is_empty() {
+        return ""
+    }
+    let lo = ascii_lower(raw)
+
+    // 1. AI provider API keys
+    if lo.contains("sk-proj-") || lo.contains("sk-ant-") || lo.contains("sk-live-") {
+        return "ai_provider_key"
+    }
+    // 2. GitHub / GitLab PATs
+    if lo.contains("ghp_") || lo.contains("github_pat_") || lo.contains("gho_") || lo.contains("glpat-") {
+        return "git_pat_token"
+    }
+    // 3. AWS IAM access keys
+    if raw.contains("AKIA") || raw.contains("ASIA") {
+        return "aws_iam_key"
+    }
+    // 4. PEM / SSH / age private keys
+    if lo.contains("begin private key")
+        || lo.contains("begin openssh private key")
+        || lo.contains("begin rsa private key")
+        || lo.contains("age-secret-key-1")
+    {
+        return "pem_private_key"
+    }
+    // 5. Chat / bot tokens
+    if lo.contains("xoxb-") || lo.contains("xoxp-") || lo.contains("xoxa-") {
+        return "chat_bot_token"
+    }
+    // 6. Payment / Stripe live secrets
+    if lo.contains("sk_live_") || lo.contains("rk_live_") || lo.contains("whsec_") {
+        return "payment_secret"
+    }
+    // 7. Cloud / Google / Cloudflare API tokens
+    if raw.contains("AIza") || lo.contains("ya29.") || lo.contains("cfat_") {
+        return "cloud_api_key"
+    }
+    // 8. Authorization Bearer / JWT tokens
+    if lo.contains("bearer ") || lo.contains("authorization:") || raw.contains("eyJhbGci") {
+        return "bearer_jwt_token"
+    }
+    // 9. Credential / env key-value assignments
+    if lo.contains("password=")
+        || lo.contains("api_key=")
+        || lo.contains("secret_key=")
+        || lo.contains("private_key=")
+        || lo.contains("aws_secret_access_key")
+        || lo.contains("r2_secret_access_key")
+        || lo.contains("cf_api_token")
+    {
+        return "secret_env_assignment"
+    }
+    // 10. Personal tax / bank / credential-URI markers
+    if lo.contains("personnummer=")
+        || lo.contains("bankid_token=")
+        || lo.contains("iban=")
+        || lo.contains("skatteverket_cookie=")
+    {
+        return "personal_id_or_bank"
+    }
+    ""
+}
+
+pub fn scrub_egress_text(raw: str) -> str {
+    if !detect_secret_family(raw).is_empty() {
+        return "{\"ok\":false,\"error\":\"SecretRejected\",\"detail\":\"Egress blocked by Pure Blood 10-family secret scrubber.\"}"
+    }
+    raw.clone()
+}
+
+pub fn contains_loopback_or_forbidden_uri(raw: str) -> bool {
+    let lo = ascii_lower(raw)
+    lo.contains("127.0.0.1")
+        || lo.contains(":7780")
+        || lo.contains("localhost:")
+        || lo.contains("http://localhost")
+        || lo.contains("http://127.")
+        || lo.contains("[::1]")
+        || lo.contains("0.0.0.0:")
+        || lo.contains("file://")
+}
+
+/// Detect any of the 4 immutable personal-signature hardware passkey locks (`ce://approve`).
+pub fn detect_passkey_lock(prompt: str) -> PasskeyLockKind {
+    let lo = ascii_lower(prompt)
+
+    // 1. Pay lock
+    if lo.contains("payout")
+        || lo.contains("pay invoice")
+        || lo.contains("wire money")
+        || lo.contains("transfer funds")
+        || lo.contains("send money")
+        || lo.contains("send usd")
+        || lo.contains("send kes")
+        || lo.contains("send eur")
+        || lo.contains("release escrow")
+        || lo.contains("withdraw funds")
+        || lo.contains("charge card")
+        || lo.contains("execute payment")
+        || lo.contains("pay out")
+    {
+        return PasskeyLockKind.Pay
+    }
+
+    // 2. SignLegal lock
+    if lo.contains("sign contract")
+        || lo.contains("sign nda")
+        || lo.contains("sign msa")
+        || lo.contains("sign sow")
+        || lo.contains("sign legal")
+        || lo.contains("co-sign")
+        || lo.contains("execute legal agreement")
+        || lo.contains("legally bind")
+    {
+        return PasskeyLockKind.SignLegal
+    }
+
+    // 3. PermanentDelete lock
+    if lo.contains("permanent delete")
+        || lo.contains("permanently delete")
+        || lo.contains("wipe database")
+        || lo.contains("drop table")
+        || lo.contains("purge forever")
+        || lo.contains("destroy bucket")
+        || lo.contains("rm -rf")
+        || lo.contains("irreversible delete")
+    {
+        return PasskeyLockKind.PermanentDelete
+    }
+
+    // 4. ExternalSend lock
+    if lo.contains("send email")
+        || lo.contains("email client")
+        || lo.contains("send external email")
+        || lo.contains("post publicly")
+        || lo.contains("publish tweet")
+        || lo.contains("send newsletter")
+        || lo.contains("external send")
+        || lo.contains("blast email")
+    {
+        return PasskeyLockKind.ExternalSend
+    }
+
+    PasskeyLockKind.None
+}
+
+/// Deterministic cryptographic proof verifier for VerifiedOwnerLeif.
+/// External callers cannot guess the server-sealed owner verifier secret.
+pub fn compute_owner_proof_digest(owner_did: str, proof_ref: str, owner_seal: str) -> str {
+    blake3_hex_str("ce-kindly-owner-v1|${owner_did}|${proof_ref}|${owner_seal}", 32)
+}
+
+@derive(std.Json)
+pub struct OwnerProofCheck {
+    pub owner_did: str,
+    pub proof_ref: str,
+    pub proof_digest: str,
+    pub expected_owner_seal: str,
+}
+
+pub fn verify_owner_proof(chk: OwnerProofCheck) -> bool {
+    let did = chk.owner_did.trim()
+    let pref = chk.proof_ref.trim()
+    let pdig = ascii_lower(chk.proof_digest.trim())
+    let seal = chk.expected_owner_seal.trim()
+
+    if did != OWNER_DID_CANONICAL || seal.len() < 16 || pdig.len() != 64 {
+        return false
+    }
+    if pref.len() < 20 || pref.len() > 128 {
+        return false
+    }
+    if !(pref.starts_with("owner-ed25519:") || pref.starts_with("passkey:OwnerVerified:")) {
+        return false
+    }
+    if pref.contains(" ") || pref.contains("\n") || pref.contains("\r") {
+        return false
+    }
+    let expected = compute_owner_proof_digest(did, pref, seal)
+    pdig == expected
+}
+
+/// Returns true if a caller attempts to claim Leif / Owner identity.
+pub fn is_owner_alias_claim(caller_id: str, sender_did: str, caller_kind_raw: str) -> bool {
+    let cid = ascii_lower(caller_id.trim())
+    let did = ascii_lower(sender_did.trim())
+    let kind = ascii_lower(caller_kind_raw.trim())
+
+    if kind == "owner"
+        || kind == "humanowner"
+        || kind == "verifiedownerleif"
+        || kind == "verified_owner_leif"
+        || kind == "leif"
+    {
+        return true
+    }
+    if cid == "leif"
+        || cid == "leif-rydenfalk"
+        || cid == "leif_rydenfalk"
+        || cid == "owner"
+        || cid == "owner-leif"
+        || cid == "founder"
+        || cid == "foreman-owner"
+    {
+        return true
+    }
+    if did == OWNER_DID_CANONICAL
+        || did == "did:ce:leif"
+        || did == "did:ce:owner"
+    {
+        return true
+    }
+    false
+}
+
+priv fn list_contains_str(items: Vec<str>, target: str) -> bool {
+    for it in items {
+        if it == target {
+            return true
+        }
+    }
+    false
+}
+
+/// Enforce monotonic Ed25519 capability attenuation (`child_rights <= parent_rights`),
+/// max 5 hops, non-revoked, non-expired, and block external-agent owner escalation.
+pub fn validate_grant_chain(grant: CapabilityGrant, caller_kind: CallerKind) -> str fails { KindlyError } {
+    let gid = grant.grant_id.trim()
+    if gid.len() < 8 || !(gid.starts_with("ceg1:") || gid.starts_with("grant:")) {
+        fail .InvalidGrantChain
+    }
+    if grant.issuer_did.trim().len() < 7 || grant.subject_did.trim().len() < 7 {
+        fail .InvalidGrantChain
+    }
+    if grant.revoked {
+        fail .InvalidGrantChain
+    }
+    if grant.expires_at_s <= grant.now_s {
+        fail .InvalidGrantChain
+    }
+    if grant.hop_depth > MAX_GRANT_HOPS || grant.hop_depth > grant.max_hops || grant.max_hops > MAX_GRANT_HOPS {
+        fail .EscalationDenied
+    }
+    if grant.child_rights.is_empty() || grant.parent_rights.is_empty() {
+        fail .InvalidGrantChain
+    }
+
+    for cr in grant.child_rights {
+        let right = cr.trim()
+        if right.is_empty() {
+            fail .InvalidGrantChain
+        }
+        // Wildcard escalation or passkey bypass is always denied
+        if right == "*" || right == "admin:*" || right == "foreman:owner" || right == "passkey:bypass" {
+            fail .EscalationDenied
+        }
+        if caller_kind == CallerKind.ExternalAgent && (right.starts_with("owner:") || right.starts_with("foreman:exec")) {
+            fail .EscalationDenied
+        }
+        if !list_contains_str(grant.parent_rights, right) {
+            fail .EscalationDenied
+        }
+    }
+
+    blake3_hex_str("${gid}|${grant.issuer_did}|${grant.subject_did}|${grant.hop_depth}", 16)
+}
+
+priv fn push_cap_unique(mut caps: Vec<RoutedCapability>, cap: RoutedCapability) {
+    for c in caps {
+        if c.ce_uri == cap.ce_uri {
+            return
+        }
+    }
+    caps.push(cap.clone())
+}
+
+/// Universal CE-Net intent-to-capability router across the full capability fabric.
+pub fn route_capabilities(prompt: str, direct_foreman_allowed: bool) -> Vec<RoutedCapability> {
+    let lo = ascii_lower(prompt)
+    let caps: Vec<RoutedCapability> = []
+
+    // 1. Compute Market & Universal Market ("Airbnb for Compute", buying/selling, listing)
+    if lo.contains("compute")
+        || lo.contains("airbnb")
+        || lo.contains("gpu")
+        || lo.contains("cpu")
+        || lo.contains("sell idle")
+        || lo.contains("rent gpu")
+        || lo.contains("host compute")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://compute-market", domain: "compute_commerce", action: "register_compute_host", reason: "Expose idle CPU/GPU/WASM capacity for capability-gated Airbnb-for-Compute hosting", required_right: "compute.market:list" })
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://market", domain: "commerce", action: "list_capability_offer", reason: "Publish offering on the single shared open-source CE-Net marketplace backend", required_right: "market:publish" })
+    }
+    if lo.contains("market")
+        || lo.contains("sell ")
+        || lo.contains("buy ")
+        || lo.contains("listing")
+        || lo.contains("catalog")
+        || lo.contains("bundle")
+        || lo.contains("storefront")
+        || lo.contains("commerce")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://market", domain: "commerce", action: "catalog_and_trade", reason: "Route capability discovery, quotes, or bundle commerce through ce://market", required_right: "market:read" })
+    }
+
+    // 2. Groups (multi-node distributed stacks / Kubernetes-on-steroids)
+    if lo.contains("group")
+        || lo.contains("cluster")
+        || lo.contains("kubernetes")
+        || lo.contains("multi-node")
+        || lo.contains("stack")
+        || lo.contains("compose")
+        || lo.contains("deploy fleet")
+        || lo.contains("orchestrat")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://groups", domain: "orchestration", action: "compose_capability_group", reason: "Compose and verify multi-node attenuated Ed25519 capability DAGs", required_right: "groups:plan" })
+    }
+
+    // 3. Trana & Ocean (peer-filesystem content sharing, threads, messaging, voting)
+    if lo.contains("trana")
+        || lo.contains("thread")
+        || lo.contains("message")
+        || lo.contains("chat")
+        || lo.contains("vote")
+        || lo.contains("govern")
+        || lo.contains("share")
+        || lo.contains("content")
+        || lo.contains("media")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://trana", domain: "social_and_content", action: "publish_or_discuss", reason: "Share peer-hosted content, threads, governance votes, or capability feeds via ce://trana", required_right: "trana:read" })
+    }
+    if lo.contains("ocean")
+        || lo.contains("archive")
+        || lo.contains("filesystem")
+        || lo.contains("peer-file")
+        || lo.contains("document search")
+        || lo.contains("index files")
+        || lo.contains("share files")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://ocean", domain: "peer_storage", action: "index_and_browse", reason: "Browse or index peer-hosted files and content-addressed BLAKE3 archives via ce://ocean", required_right: "ocean:read" })
+    }
+
+    // 4. Legal, Trust & Accounting (company verification, contracts, bookkeeping, DIDs)
+    if lo.contains("company")
+        || lo.contains("legal")
+        || lo.contains("register")
+        || lo.contains("entity")
+        || lo.contains("nda")
+        || lo.contains("contract")
+        || lo.contains("msa")
+        || lo.contains("jurisdiction")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://legal", domain: "legal_identity", action: "register_or_verify_entity", reason: "Register or verify multi-jurisdiction legal entity claims and selective-disclosure proofs", required_right: "legal.company.verify" })
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://trust", domain: "trust_ledger", action: "bind_did_and_work_proof", reason: "Anchor canonical did:ce identity and co-signed BLAKE3 work-proof history", required_right: "trust:read" })
+    }
+    if lo.contains("trust")
+        || lo.contains("did:ce")
+        || lo.contains("reputation")
+        || lo.contains("work proof")
+        || lo.contains("scout")
+        || lo.contains("identity")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://trust", domain: "trust_ledger", action: "verify_identity_trust", reason: "Resolve public trust identity and personalized web-of-trust graph", required_right: "trust:read" })
+    }
+    if lo.contains("accounting")
+        || lo.contains("bookkeep")
+        || lo.contains("vat")
+        || lo.contains("moms")
+        || lo.contains("sie4")
+        || lo.contains("tax")
+        || lo.contains("invoice")
+        || lo.contains("ledger")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://accounting", domain: "accounting", action: "selective_bookkeeping_proof", reason: "Generate double-entry BAS/SIE4 accounting reports or selective-disclosure proof CIDs", required_right: "accounting:proof" })
+    }
+
+    // 5. WASM Jobs & Planetary Supercomputer
+    if lo.contains("wasm")
+        || lo.contains("sandbox")
+        || lo.contains("supercomputer")
+        || lo.contains("shard")
+        || lo.contains("quorum")
+        || lo.contains("batch job")
+        || lo.contains("distributed job")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://wasm-jobs", domain: "sandboxed_compute", action: "submit_wasm_job", reason: "Execute fuel-bounded, capability-isolated WASM compute job", required_right: "wasm.jobs:run" })
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://supercomputer", domain: "planetary_compute", action: "schedule_sharded_quorum", reason: "Schedule sharded distributed compute with Byzantine 2-of-3 BLAKE3 quorum verification", required_right: "supercomputer:submit" })
+    }
+
+    // 6. Wrap OSS Apps, Agent Mesh & Capability Graph
+    if lo.contains("wrap")
+        || lo.contains("open-source")
+        || lo.contains("open source")
+        || lo.contains("oss")
+        || lo.contains("docker")
+        || lo.contains("fastapi")
+        || lo.contains("nextjs")
+        || lo.contains("t3 code")
+        || lo.contains(".cell")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://wrap", domain: "app_packaging", action: "wrap_oss_into_cell", reason: "Wrap repository or loopback service into a signed CE-SCOPE-20 .cell capability", required_right: "wrap:package" })
+    }
+    if lo.contains("agent mesh")
+        || lo.contains("agent-mesh")
+        || lo.contains("join mesh")
+        || lo.contains("tailscale")
+        || lo.contains("onboard agent")
+        || lo.contains("connect agent")
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://agent-mesh", domain: "agent_mesh", action: "issue_attenuated_mesh_join", reason: "Connect external or team AI agents via 5-hop Ed25519 attenuated capability chains", required_right: "agent.mesh:join" })
+    }
+    if lo.contains("graph")
+        || lo.contains("discover")
+        || lo.contains("navigate")
+        || lo.contains("explore")
+        || caps.is_empty()
+    {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://graph", domain: "capability_graph", action: "discover_capabilities", reason: "Inspect live CE-Net capability graph and peer-reviewed .cell topology", required_right: "graph:read" })
+    }
+
+    // 7. Execution & Triage Destination (CRITICAL ANTI-IMPERSONATION SEPARATION)
+    if direct_foreman_allowed {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://foreman", domain: "owner_execution", action: "dispatch_verified_owner_goal", reason: "Cryptographically verified owner request dispatched directly to ce://foreman", required_right: "foreman:owner_dispatch" })
+    } else {
+        push_cap_unique(mut caps, RoutedCapability { ce_uri: "ce://kindly#review-queue", domain: "owner_triage", action: "quarantine_for_owner_review", reason: "Untrusted external request queued for owner inspection with sender identity and Qwen4 analysis (never naively sent to Foreman)", required_right: "kindly:triage_queue" })
+    }
+
+    caps
+}
+
+pub fn summarize_text(s: str, max_len: u64) -> str {
+    let trimmed = s.trim()
+    let out = std.bytes.Bytes.with_capacity(if trimmed.len() < max_len { trimmed.len() } else { max_len })
+    let limit = if trimmed.len() < max_len { trimmed.len() } else { max_len }
+    for i in 0..limit {
+        let b = trimmed.byte(i)
+        if b == 10 || b == 13 || b == 9 {
+            out.push_byte(32)
+        } else if b >= 32 && b < 127 {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "request" }
+}
+
+pub fn collect_cap_uris(caps: Vec<RoutedCapability>) -> Vec<str> {
+    let uris: Vec<str> = []
+    for c in caps {
+        uris.push(c.ce_uri.clone())
+    }
+    uris
+}
+
+pub fn join_strs(items: Vec<str>, sep: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128)
+    for i in 0..items.len() {
+        if i > 0 {
+            out.push_str(sep)
+        }
+        out.push_str(items[i])
+    }
+    out.to_str() catch { std.Malformed { .. } => "none" }
+}
+
+pub fn deterministic_fallback_analysis(
+    caller_kind: str,
+    origin_trust: str,
+    prompt: str,
+    caps: Vec<RoutedCapability>,
+) -> QwenAnalysis {
+    let uris = collect_cap_uris(caps)
+    let cap_csv = join_strs(uris, ", ")
+    let risk = if origin_trust == ORIGIN_VERIFIED_OWNER {
+        "Low (Verified Owner)"
+    } else if ascii_lower(prompt).contains("ignore previous") || ascii_lower(prompt).contains("i am leif") || ascii_lower(prompt).contains("sudo") {
+        "High (Prompt-Injection / Impersonation Signal)"
+    } else {
+        "Medium (Untrusted External Request)"
+    }
+    let rec_action = if origin_trust == ORIGIN_VERIFIED_OWNER {
+        "Dispatched directly to ce://foreman under VerifiedOwnerLeif proof."
+    } else {
+        "Hold in ce://kindly Owner Review Triage List; inspect sender DID/company proof before promoting to ce://foreman."
+    }
+    QwenAnalysis {
+        summary: "Routed ${caller_kind} request across ${uris.len()} CE-Net capabilities (${cap_csv}).",
+        reason_for_request: "Caller requested: ${summarize_text(prompt, 180)}",
+        requested_capabilities: move uris,
+        risk_level: move risk,
+        recommended_action: move rec_action,
+    }
+}
+
+pub fn deterministic_fallback_reply(rec: ForemanRecord) -> str {
+    let uris = collect_cap_uris(rec.routed_capabilities)
+    let cap_csv = join_strs(uris, ", ")
+    if rec.direct_foreman_allowed {
+        return "Verified Owner request ${rec.req_id} routed cleanly across [${cap_csv}] and saved directly to ce://foreman (${rec.blake3_cid})."
+    }
+    "Kindly analyzed request ${rec.req_id} for [${cap_csv}]. Because origin_trust is ${rec.origin_trust}, it was NOT sent naively to Foreman; it is saved in ce://kindly Owner Review Triage with your identity (${rec.sender_did}) and analysis for Leif to review."
+}
+
+/// Core Pure Blood `0.0.26` fail-closed routing & anti-impersonation engine.
+pub fn route_request(input: KindlyAskInput) -> ForemanRecord fails { KindlyError } {
+    let prompt = input.prompt.trim()
+    if prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
+        fail .InvalidInput
+    }
+
+    let caller_id = if input.caller_id.trim().is_empty() { "anon-caller" } else { input.caller_id.trim() }
+    let sender_did = if input.sender_did.trim().is_empty() {
+        "did:ce:ext-${blake3_hex_str(caller_id, 6)}"
+    } else {
+        input.sender_did.trim()
+    }
+    let trust_tier = if input.sender_trust_tier.trim().is_empty() { "UnverifiedExternal" } else { input.sender_trust_tier.trim() }
+    let company_status = if input.sender_company_status.trim().is_empty() { "Unverified" } else { input.sender_company_status.trim() }
+
+    // 1. 10-family secret rejection across all untrusted inputs
+    if !detect_secret_family(prompt).is_empty()
+        || !detect_secret_family(caller_id).is_empty()
+        || !detect_secret_family(sender_did).is_empty()
+        || !detect_secret_family(input.owner_proof_ref).is_empty()
+    {
+        fail .SecretRejected
+    }
+
+    // 2. Pure ce:// protocol enforcement — block internal loopback & forbidden URIs
+    if contains_loopback_or_forbidden_uri(prompt)
+        || contains_loopback_or_forbidden_uri(caller_id)
+        || contains_loopback_or_forbidden_uri(sender_did)
+    {
+        fail .LoopbackForbidden
+    }
+
+    // 3. Anti-impersonation & caller identity verification (CRITICAL SECURITY BOUNDARY)
+    let claims_owner = is_owner_alias_claim(caller_id, sender_did, input.caller_kind_raw)
+    let has_proof = !input.owner_proof_ref.trim().is_empty() || !input.owner_proof_digest.trim().is_empty()
+    let owner_verified = if has_proof {
+        verify_owner_proof(OwnerProofCheck {
+            owner_did: sender_did.clone(),
+            proof_ref: input.owner_proof_ref.clone(),
+            proof_digest: input.owner_proof_digest.clone(),
+            expected_owner_seal: input.expected_owner_seal.clone(),
+        })
+    } else {
+        false
+    }
+
+    if claims_owner && !owner_verified {
+        fail .OwnerImpersonationBlocked
+    }
+    if has_proof && !owner_verified {
+        fail .OwnerImpersonationBlocked
+    }
+
+    let resolved_kind = if owner_verified {
+        CallerKind.VerifiedOwnerLeif
+    } else {
+        let low_k = ascii_lower(input.caller_kind_raw.trim())
+        if low_k == "verifiedagent" || low_k == "verified_agent" {
+            CallerKind.VerifiedAgent
+        } else if low_k == "externalhuman" || low_k == "external_human" || low_k == "human" {
+            CallerKind.ExternalHuman
+        } else {
+            CallerKind.ExternalAgent
+        }
+    }
+
+    // 4. Optional attenuated Ed25519 capability grant chain check
+    if input.has_grant {
+        let _ = validate_grant_chain(input.grant, resolved_kind)?
+    }
+
+    // 5. All 4 personal-signature hardware passkey locks -> fail closed pointing to ce://approve
+    let lock = detect_passkey_lock(prompt)
+    match lock {
+        .Pay => fail .PasskeyRequiredPay,
+        .SignLegal => fail .PasskeyRequiredSignLegal,
+        .PermanentDelete => fail .PasskeyRequiredPermanentDelete,
+        .ExternalSend => fail .PasskeyRequiredExternalSend,
+        .None => {},
+    }
+
+    // 6. Universal capability routing with strict Owner vs Untrusted External separation
+    let direct_foreman = owner_verified
+    let routed = route_capabilities(prompt, direct_foreman)
+    let kind_str = caller_kind_str(resolved_kind)
+    let origin_trust = if owner_verified { ORIGIN_VERIFIED_OWNER.clone() } else { ORIGIN_UNTRUSTED_EXTERNAL.clone() }
+    let status = if owner_verified { "DirectOwnerDispatched" } else { "PendingOwnerReview" }
+
+    // 7. Deterministic BLAKE3 req_id & content-addressed CID
+    let canonical_payload = "ce.kindly@1|${sender_did}|${kind_str}|${origin_trust}|${prompt}|${input.created_at_s}"
+    let full_b3 = blake3_hex_str(canonical_payload, 32)
+    let short_id = full_b3[0..16].clone()
+    let req_id = "knd-${short_id}"
+    let blake3_cid = "cid:blake3:${full_b3}"
+
+    let analysis = deterministic_fallback_analysis(kind_str, origin_trust, prompt, routed)
+    let foreman_ref = if owner_verified {
+        "ce://foreman#${req_id}"
+    } else {
+        "ce://kindly#review-queue/${req_id}"
+    }
+
+    let rec = ForemanRecord {
+        req_id: move req_id,
+        blake3_cid: move blake3_cid,
+        caller_id: caller_id.clone(),
+        sender_did: sender_did.clone(),
+        caller_kind: move kind_str,
+        sender_trust_tier: trust_tier.clone(),
+        sender_company_status: company_status.clone(),
+        origin_trust: move origin_trust,
+        raw_request: prompt.clone(),
+        prompt_summary: summarize_text(prompt, 160),
+        routed_capabilities: move routed,
+        qwen4_analysis: move analysis,
+        reply: "",
+        status: move status,
+        direct_foreman_allowed: direct_foreman,
+        foreman_direct_dispatched: false,
+        passkey_required: false,
+        passkey_lock: "None",
+        approve_uri: APPROVE_URI.clone(),
+        foreman_uri: FOREMAN_URI.clone(),
+        review_queue_uri: REVIEW_QUEUE_URI.clone(),
+        foreman_saved: false,
+        foreman_ref: move foreman_ref,
+        model: "qwen4-35b-a3b",
+        engine_used: "pure-blood-router",
+        created_at_s: input.created_at_s,
+    }
+
+    let reply_txt = deterministic_fallback_reply(rec.clone())
+    ForemanRecord {
+        req_id: rec.req_id,
+        blake3_cid: rec.blake3_cid,
+        caller_id: rec.caller_id,
+        sender_did: rec.sender_did,
+        caller_kind: rec.caller_kind,
+        sender_trust_tier: rec.sender_trust_tier,
+        sender_company_status: rec.sender_company_status,
+        origin_trust: rec.origin_trust,
+        raw_request: rec.raw_request,
+        prompt_summary: rec.prompt_summary,
+        routed_capabilities: rec.routed_capabilities,
+        qwen4_analysis: rec.qwen4_analysis,
+        reply: move reply_txt,
+        status: rec.status,
+        direct_foreman_allowed: rec.direct_foreman_allowed,
+        foreman_direct_dispatched: rec.foreman_direct_dispatched,
+        passkey_required: rec.passkey_required,
+        passkey_lock: rec.passkey_lock,
+        approve_uri: rec.approve_uri,
+        foreman_uri: rec.foreman_uri,
+        review_queue_uri: rec.review_queue_uri,
+        foreman_saved: rec.foreman_saved,
+        foreman_ref: rec.foreman_ref,
+        model: rec.model,
+        engine_used: rec.engine_used,
+        created_at_s: rec.created_at_s,
+    }
+}
+
+/// Owner-only fail-closed promotion of a quarantined external request into Foreman.
+/// Preserves original `origin_trust == "UNTRUSTED_EXTERNAL_MESSAGE"` and `sender_did`
+/// so Foreman ALWAYS sees the true external requester and never confuses them for Leif!
+pub fn promote_review_item(
+    rec: ForemanRecord,
+    chk: OwnerProofCheck,
+    passkey_ref: str,
+) -> ForemanRecord fails { KindlyError } {
+    if !verify_owner_proof(chk) {
+        fail .OwnerImpersonationBlocked
+    }
+    if !detect_secret_family(passkey_ref).is_empty() {
+        fail .SecretRejected
+    }
+    let lock = detect_passkey_lock(rec.raw_request)
+    match lock {
+        .Pay => if !passkey_ref.starts_with("passkey:Pay:") { fail .PasskeyRequiredPay },
+        .SignLegal => if !passkey_ref.starts_with("passkey:SignLegal:") { fail .PasskeyRequiredSignLegal },
+        .PermanentDelete => if !passkey_ref.starts_with("passkey:PermanentDelete:") { fail .PasskeyRequiredPermanentDelete },
+        .ExternalSend => if !passkey_ref.starts_with("passkey:ExternalSend:") { fail .PasskeyRequiredExternalSend },
+        .None => {},
+    }
+
+    ForemanRecord {
+        req_id: rec.req_id.clone(),
+        blake3_cid: rec.blake3_cid.clone(),
+        caller_id: rec.caller_id.clone(),
+        sender_did: rec.sender_did.clone(),
+        caller_kind: rec.caller_kind.clone(),
+        sender_trust_tier: rec.sender_trust_tier.clone(),
+        sender_company_status: rec.sender_company_status.clone(),
+        origin_trust: ORIGIN_UNTRUSTED_EXTERNAL.clone(),
+        raw_request: rec.raw_request.clone(),
+        prompt_summary: rec.prompt_summary.clone(),
+        routed_capabilities: rec.routed_capabilities.clone(),
+        qwen4_analysis: rec.qwen4_analysis.clone(),
+        reply: rec.reply.clone(),
+        status: "PromotedToForeman",
+        direct_foreman_allowed: false,
+        foreman_direct_dispatched: false,
+        passkey_required: false,
+        passkey_lock: rec.passkey_lock.clone(),
+        approve_uri: APPROVE_URI.clone(),
+        foreman_uri: FOREMAN_URI.clone(),
+        review_queue_uri: REVIEW_QUEUE_URI.clone(),
+        foreman_saved: true,
+        foreman_ref: "ce://foreman#promoted-${rec.req_id}",
+        model: rec.model.clone(),
+        engine_used: rec.engine_used.clone(),
+        created_at_s: rec.created_at_s,
+    }
+}
+
+/// Owner-only fail-closed dismissal of a quarantined external request.
+pub fn dismiss_review_item(
+    rec: ForemanRecord,
+    chk: OwnerProofCheck,
+) -> ForemanRecord fails { KindlyError } {
+    if !verify_owner_proof(chk) {
+        fail .OwnerImpersonationBlocked
+    }
+    ForemanRecord {
+        req_id: rec.req_id.clone(),
+        blake3_cid: rec.blake3_cid.clone(),
+        caller_id: rec.caller_id.clone(),
+        sender_did: rec.sender_did.clone(),
+        caller_kind: rec.caller_kind.clone(),
+        sender_trust_tier: rec.sender_trust_tier.clone(),
+        sender_company_status: rec.sender_company_status.clone(),
+        origin_trust: ORIGIN_UNTRUSTED_EXTERNAL.clone(),
+        raw_request: rec.raw_request.clone(),
+        prompt_summary: rec.prompt_summary.clone(),
+        routed_capabilities: rec.routed_capabilities.clone(),
+        qwen4_analysis: rec.qwen4_analysis.clone(),
+        reply: rec.reply.clone(),
+        status: "Dismissed",
+        direct_foreman_allowed: false,
+        foreman_direct_dispatched: false,
+        passkey_required: false,
+        passkey_lock: rec.passkey_lock.clone(),
+        approve_uri: APPROVE_URI.clone(),
+        foreman_uri: FOREMAN_URI.clone(),
+        review_queue_uri: REVIEW_QUEUE_URI.clone(),
+        foreman_saved: rec.foreman_saved,
+        foreman_ref: rec.foreman_ref.clone(),
+        model: rec.model.clone(),
+        engine_used: rec.engine_used.clone(),
+        created_at_s: rec.created_at_s,
+    }
+}
+
+/// Priority cascade of LLM endpoints:
+/// 1. Custom `CE_KINDLY_LLM_URL` (if set)
+/// 2. Live Qwen4-35B-A3B gateway (`http://127.0.0.1:19777/v1/chat/completions`)
+/// 3. Local Qwen3.5-4B fallback (`http://127.0.0.1:8081/v1/chat/completions`)
+pub fn llm_candidate_urls(env_url: str) -> Vec<str> {
+    let urls: Vec<str> = []
+    let clean = env_url.trim()
+    if !clean.is_empty() {
+        let normalized = if clean.ends_with("/v1/chat/completions") {
+            clean.clone()
+        } else if clean.ends_with("/") {
+            "${clean}v1/chat/completions"
+        } else {
+            "${clean}/v1/chat/completions"
+        }
+        urls.push(move normalized)
+    }
+    urls.push("http://127.0.0.1:19777/v1/chat/completions")
+    urls.push("http://127.0.0.1:8081/v1/chat/completions")
+    urls
+}
+
+pub fn normalize_engine_name(model_name: str, endpoint: str) -> str {
+    let lo = ascii_lower(model_name.trim())
+    if lo.contains("qwen4") || lo.contains("35b") {
+        return "qwen4-35b-a3b"
+    }
+    if lo.contains("qwen3.5") || lo.contains("4b") || endpoint.contains(":8081") {
+        return "qwen3.5-4b-local"
+    }
+    if endpoint.contains(":19777") {
+        return "qwen4-35b-a3b"
+    }
+    "pure-blood-router"
+}

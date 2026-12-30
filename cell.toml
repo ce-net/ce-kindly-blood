@@ -1,0 +1,33 @@
+[cell]
+id = "cell:ce.kindly@1.0.0"
+name = "ce-kindly-blood"
+title = "Kindly — The AI Agent for AI Agents & Humans on CE-Net"
+engine = "pure-blood-0.0.26"
+license = "MIT"
+installable = true
+host_agnostic = true
+protocol = "TRANA-CAP-CONTENT-1.0"
+uris = ["ce://kindly"]
+foreman_uri = "ce://foreman"
+approve_uri = "ce://approve"
+trana_uri = "ce://trana"
+market_uri = "ce://market"
+trust_uri = "ce://trust"
+legal_uri = "ce://legal"
+llm_primary_model = "ce-net/qwen4-35b-a3b"
+scope = "CE-SCOPE-20"
+required_caps = [
+  "net.scale:app:kindly",
+  "kindly:ask",
+  "kindly:route",
+  "kindly:review",
+]
+passkey_locks = ["Pay", "SignLegal", "PermanentDelete", "ExternalSend"]
+anti_impersonation = true
+non_owner_direct_foreman = false
+
+[limits]
+workers = 16
+max_body_bytes = 65536
+loopback_only = true
+sacred_workstation_guard = true

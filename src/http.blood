@@ -1,0 +1,652 @@
+namespace ce_kindly
+
+@derive(std.Json)
+priv struct AskHttpPayload {
+    pub caller_id: str,
+    pub sender_did: str,
+    pub caller_kind: str,
+    pub sender_trust_tier: str,
+    pub sender_company_status: str,
+    pub prompt: str,
+    pub owner_proof_ref: str,
+    pub owner_proof_digest: str,
+}
+
+@derive(std.Json)
+priv struct TriageActionPayload {
+    pub req_id: str,
+    pub owner_did: str,
+    pub owner_proof_ref: str,
+    pub owner_proof_digest: str,
+    pub passkey_ref: str,
+}
+
+@derive(std.Json)
+priv struct AskSuccessResp {
+    pub ok: bool,
+    pub req_id: str,
+    pub blake3_cid: str,
+    pub model: str,
+    pub engine_used: str,
+    pub caller_id: str,
+    pub sender_did: str,
+    pub caller_kind: str,
+    pub sender_trust_tier: str,
+    pub sender_company_status: str,
+    pub origin_trust: str,
+    pub status: str,
+    pub direct_foreman_allowed: bool,
+    pub foreman_direct_dispatched: bool,
+    pub foreman_saved: bool,
+    pub foreman_ref: str,
+    pub foreman_uri: str,
+    pub review_queue_uri: str,
+    pub passkey_required: bool,
+    pub passkey_lock: str,
+    pub approve_uri: str,
+    pub reply: str,
+    pub qwen4_analysis: QwenAnalysis,
+    pub routed_capabilities: Vec<RoutedCapability>,
+}
+
+@derive(std.Json)
+priv struct ReviewQueueResp {
+    pub ok: bool,
+    pub uri: str,
+    pub anti_impersonation: bool,
+    pub total: u64,
+    pub pending_count: u64,
+    pub items: Vec<ForemanRecord>,
+}
+
+@derive(std.Json)
+priv struct RequestsFeedResp {
+    pub ok: bool,
+    pub uri: str,
+    pub total: u64,
+    pub requests: Vec<ForemanRecord>,
+}
+
+pub fn extract_header_val(req: str, target_lower: str) -> str {
+    let hdr_end = req.find("\r\n\r\n") catch { NotFound { .. } => req.len() }
+    let hdr_block = req[0..hdr_end]
+    for line in hdr_block.lines() {
+        let colon = line.find(":") catch { NotFound { .. } => continue }
+        let name = ascii_lower(line[0..colon].clone()).trim()
+        if name == target_lower {
+            if colon + 1 < line.len() {
+                return line[(colon + 1)..line.len()].trim()
+            }
+            return ""
+        }
+    }
+    ""
+}
+
+priv fn extract_body(req: str) -> str {
+    let pos = req.find("\r\n\r\n") catch { NotFound { .. } => return "" }
+    let start = pos + 4
+    if start >= req.len() {
+        return ""
+    }
+    req[start..req.len()].clone()
+}
+
+priv fn parse_content_length(req: str) -> u64 {
+    let v = extract_header_val(req, "content-length")
+    if v.is_empty() {
+        return 0
+    }
+    parse_u64_or(v, 0)
+}
+
+/// Lightweight tolerant JSON string field extractor so callers can omit optional fields!
+pub fn json_field_str(body: str, key: str) -> str {
+    let needle = "\"${key}\""
+    let pos = body.find(needle) catch { NotFound { .. } => return "" }
+    let after_key = pos + needle.len()
+    if after_key >= body.len() {
+        return ""
+    }
+    let rest = body[after_key..body.len()]
+    let colon = rest.find(":") catch { NotFound { .. } => return "" }
+    let i: u64 = colon + 1
+    while i < rest.len() && (rest.byte(i) == 32 || rest.byte(i) == 9 || rest.byte(i) == 10 || rest.byte(i) == 13) {
+        i += 1
+    }
+    if i >= rest.len() || rest.byte(i) != 34 {
+        return ""
+    }
+    i += 1
+    let out = std.bytes.Bytes.with_capacity(128)
+    let escaped = false
+    while i < rest.len() {
+        let b = rest.byte(i)
+        if escaped {
+            if b == 110 {
+                out.push_byte(10)
+            } else if b == 114 {
+                out.push_byte(13)
+            } else if b == 116 {
+                out.push_byte(9)
+            } else {
+                out.push_byte(b)
+            }
+            escaped = false
+        } else if b == 92 {
+            escaped = true
+        } else if b == 34 {
+            break
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    out.to_str() catch { std.Malformed { .. } => "malformed" }
+}
+
+pub fn build_http_wire(status: str, ctype: str, body: [u8], head_only: bool) -> std.bytes.Bytes {
+    let blen = body.len()
+    let out = std.bytes.Bytes.with_capacity(384 + (if head_only { 0 } else { blen }))
+    out.push_str("HTTP/1.1 ")
+    out.push_str(status)
+    out.push_str("\r\nServer: ce-kindly-blood/")
+    out.push_str(KINDLY_VERSION)
+    out.push_str("\r\nX-CE-Cell: ")
+    out.push_str(KINDLY_CELL_ID)
+    out.push_str("\r\nX-CE-Engine: ")
+    out.push_str(KINDLY_ENGINE)
+    out.push_str("\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Type: ")
+    out.push_str(ctype)
+    out.push_str("\r\nContent-Length: ")
+    out.push_u64(blen)
+    out.push_str("\r\nConnection: close\r\n\r\n")
+    if !head_only {
+        out.push_bytes(body)
+    }
+    out
+}
+
+pub fn build_json_wire(status: str, body: str, head_only: bool) -> std.bytes.Bytes {
+    let clean = scrub_egress_text(body)
+    build_http_wire(status, "application/json; charset=utf-8", std.bytes.of_str(clean).view_of(), head_only)
+}
+
+pub fn build_html_wire(status: str, body: str, head_only: bool) -> std.bytes.Bytes {
+    let clean = scrub_egress_text(body)
+    build_http_wire(status, "text/html; charset=utf-8", std.bytes.of_str(clean).view_of(), head_only)
+}
+
+pub fn descriptor_json() -> str {
+    "{\"ok\":true,\"protocol\":\"TRANA-CAP-CONTENT-1.0\",\"cell\":\"cell:ce.kindly@1.0.0\",\"slug\":\"kindly\",\"ce_uri\":\"ce://kindly\",\"title\":\"Kindly — The AI Agent for AI Agents & Humans on CE-Net\",\"kind\":\"agent.concierge@1\",\"license\":\"MIT\",\"engine\":\"pure-blood-0.0.26\",\"primary_model\":\"qwen4-35b-a3b\",\"foreman_uri\":\"ce://foreman\",\"approve_uri\":\"ce://approve\",\"review_queue_uri\":\"ce://kindly#review-queue\",\"anti_impersonation\":true,\"non_owner_direct_foreman\":false,\"passkey_locks\":[\"Pay\",\"SignLegal\",\"PermanentDelete\",\"ExternalSend\"],\"catalog_path\":\"/api/trana/catalog\",\"mcp_tools_path\":\"/mcp-tools.json\"}"
+}
+
+pub fn mcp_tools_json() -> str {
+    "{\"ok\":true,\"server\":\"ce://kindly\",\"cell\":\"cell:ce.kindly@1.0.0\",\"license\":\"MIT\",\"engine\":\"pure-blood-0.0.26\",\"model\":\"qwen4-35b-a3b\",\"tools\":[{\"name\":\"kindly_ask\",\"method\":\"POST\",\"path\":\"/api/kindly/ask\",\"uri\":\"ce://kindly/api/kindly/ask\",\"description\":\"Ask Kindly to analyze and route any CE-Net request using live Qwen4-35B-A3B. Non-owner callers are quarantined into Owner Review Triage (UNTRUSTED_EXTERNAL_MESSAGE); direct Foreman dispatch requires VerifiedOwnerLeif proof.\"},{\"name\":\"kindly_review_queue\",\"method\":\"GET\",\"path\":\"/api/kindly/review-queue\",\"uri\":\"ce://kindly/api/kindly/review-queue\",\"description\":\"Inspect pending identity-tagged external requests with Qwen4 analysis awaiting owner triage.\"},{\"name\":\"kindly_promote\",\"method\":\"POST\",\"path\":\"/api/kindly/review-queue/promote\",\"uri\":\"ce://kindly/api/kindly/review-queue/promote\",\"description\":\"Owner-only promotion of a triaged external request into ce://foreman while preserving original external sender attribution.\"},{\"name\":\"kindly_requests\",\"method\":\"GET\",\"path\":\"/api/kindly/requests\",\"uri\":\"ce://kindly/api/kindly/requests\",\"description\":\"Inspect sanitized BLAKE3 request receipts.\"}]}"
+}
+
+pub fn trana_catalog_json() -> str {
+    "{\"ok\":true,\"protocol\":\"TRANA-CAP-CONTENT-1.0\",\"provider_id\":\"cap:kindly\",\"slug\":\"kindly\",\"ce_uri\":\"ce://kindly\",\"title\":\"Kindly — Universal AI Agent Concierge for CE-Net\",\"license\":\"MIT\",\"engine\":\"pure-blood-0.0.26\",\"items\":[{\"id\":\"kindly-ask\",\"title\":\"Ask Kindly (Qwen4-35B-A3B Universal Router)\",\"ce_uri\":\"ce://kindly\",\"endpoint\":\"/api/kindly/ask\"},{\"id\":\"kindly-triage\",\"title\":\"Owner Review Triage Queue (Anti-Impersonation)\",\"ce_uri\":\"ce://kindly#review-queue\",\"endpoint\":\"/api/kindly/review-queue\"},{\"id\":\"kindly-mcp\",\"title\":\"Kindly Agent MCP Discovery\",\"ce_uri\":\"ce://kindly/mcp-tools.json\",\"endpoint\":\"/mcp-tools.json\"}]}"
+}
+
+pub fn health_json(snap: KindlySnapshot) -> str {
+    let pending: u64 = 0
+    for q in snap.review_queue {
+        if q.status == "PendingOwnerReview" {
+            pending += 1
+        }
+    }
+    "{\"ok\":true,\"cell\":\"cell:ce.kindly@1.0.0\",\"uri\":\"ce://kindly\",\"engine\":\"pure-blood-0.0.26\",\"license\":\"MIT\",\"workers\":16,\"model\":\"qwen4-35b-a3b\",\"anti_impersonation\":true,\"non_owner_direct_foreman\":false,\"total_requests\":${snap.requests.len()},\"review_queue_total\":${snap.review_queue.len()},\"review_queue_pending\":${pending},\"foreman_uri\":\"ce://foreman\",\"approve_uri\":\"ce://approve\"}"
+}
+
+priv fn kindly_err_json(e: KindlyError) -> str {
+    let name = error_name(e)
+    let lock = error_lock_name(e)
+    let pk_req = lock != "None"
+    let detail = match e {
+        .InvalidInput => "Prompt is empty or exceeds maximum length (4096 bytes).",
+        .SecretRejected => "Request blocked fail-closed by Pure Blood 10-family secret scrubber.",
+        .LoopbackForbidden => "Internal loopback or non-ce:// router URI rejected fail-closed.",
+        .EscalationDenied => "Attenuated Ed25519 capability chain attempted privilege widening.",
+        .InvalidGrantChain => "Capability grant chain missing, expired, or revoked.",
+        .OwnerImpersonationBlocked => "Owner identity claim rejected without valid cryptographic VerifiedOwnerLeif proof. External callers can NEVER impersonate Leif or execute directly in ce://foreman.",
+        .PasskeyRequiredPay => "Autonomous payment/payout action blocked; hardware Pay passkey required at ce://approve.",
+        .PasskeyRequiredSignLegal => "Legal contract signature blocked; hardware SignLegal passkey required at ce://approve.",
+        .PasskeyRequiredPermanentDelete => "Permanent destructive delete blocked; hardware PermanentDelete passkey required at ce://approve.",
+        .PasskeyRequiredExternalSend => "Unapproved external message send blocked; hardware ExternalSend passkey required at ce://approve.",
+    }
+    "{\"ok\":false,\"error\":\"${name}\",\"lock\":\"${lock}\",\"passkey_required\":${pk_req},\"foreman_direct_dispatched\":false,\"approve_uri\":\"ce://approve\",\"review_queue_uri\":\"ce://kindly#review-queue\",\"detail\":\"${detail}\"}"
+}
+
+pub fn load_snapshot(cfg: ServerConfig) -> KindlySnapshot needs { std.sys.Fs } {
+    KindlySnapshot {
+        host_node: cfg.host_node.clone(),
+        requests: load_records_jsonl(cfg.requests_file),
+        review_queue: load_records_jsonl(cfg.review_queue_file),
+    }
+}
+
+priv fn refresh_holder(
+    cfg: ServerConfig,
+    holder: std.sync.Shared<std.sync.Mutex<std.sync.Shared<KindlySnapshot>>>,
+) needs { std.sys.Fs } {
+    let fresh = load_snapshot(cfg)
+    let old = std.sync.Shared.with_mutex(holder) { mut cur =>
+        std.mem.replace(mut cur, std.sync.Shared.new(move fresh))
+    }
+    std.sync.Shared.release(move old)
+}
+
+priv fn parse_ask_payload(body: str) -> AskHttpPayload {
+    let decoded: Option<AskHttpPayload> = try {
+        .Some(std.json.decode<AskHttpPayload>(body)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if decoded is .Some(p) {
+        return p
+    }
+    AskHttpPayload {
+        caller_id: json_field_str(body, "caller_id"),
+        sender_did: json_field_str(body, "sender_did"),
+        caller_kind: json_field_str(body, "caller_kind"),
+        sender_trust_tier: json_field_str(body, "sender_trust_tier"),
+        sender_company_status: json_field_str(body, "sender_company_status"),
+        prompt: json_field_str(body, "prompt"),
+        owner_proof_ref: json_field_str(body, "owner_proof_ref"),
+        owner_proof_digest: json_field_str(body, "owner_proof_digest"),
+    }
+}
+
+priv fn parse_triage_payload(body: str) -> TriageActionPayload {
+    let decoded: Option<TriageActionPayload> = try {
+        .Some(std.json.decode<TriageActionPayload>(body)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if decoded is .Some(p) {
+        return p
+    }
+    TriageActionPayload {
+        req_id: json_field_str(body, "req_id"),
+        owner_did: json_field_str(body, "owner_did"),
+        owner_proof_ref: json_field_str(body, "owner_proof_ref"),
+        owner_proof_digest: json_field_str(body, "owner_proof_digest"),
+        passkey_ref: json_field_str(body, "passkey_ref"),
+    }
+}
+
+/// Full live execution of `POST /api/kindly/ask` (runs strictly outside the state mutex!).
+pub fn execute_live_ask(cfg: ServerConfig, body: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let p = parse_ask_payload(body)
+    let now_s = now_epoch_s()
+
+    let inp = KindlyAskInput {
+        caller_id: p.caller_id,
+        sender_did: p.sender_did,
+        caller_kind_raw: p.caller_kind,
+        sender_trust_tier: p.sender_trust_tier,
+        sender_company_status: p.sender_company_status,
+        prompt: p.prompt,
+        has_grant: false,
+        grant: empty_grant(),
+        owner_proof_ref: p.owner_proof_ref,
+        owner_proof_digest: p.owner_proof_digest,
+        expected_owner_seal: cfg.owner_seal.clone(),
+        created_at_s: now_s,
+    }
+
+    let routed_res = try { route_request(inp)? }
+    let base_rec = match routed_res {
+        .Ok(r) => r,
+        .Err(e) => return (error_http_status(e), kindly_err_json(e)),
+    }
+
+    // Non-blocking live Qwen4-35B-A3B analysis & reply (outside any mutex!)
+    let llm_out = run_live_qwen4_analysis(clone_server_config(cfg), base_rec)
+
+    // CRITICAL SECURITY SEPARATION:
+    // - ONLY VerifiedOwnerLeif dispatches directly to ce://foreman!
+    // - ALL non-owners stay strictly quarantined in ce://kindly Owner Review Triage!
+    let foreman_direct = false
+    let final_ref = base_rec.foreman_ref.clone()
+    if base_rec.direct_foreman_allowed && base_rec.origin_trust == ORIGIN_VERIFIED_OWNER {
+        let caps_csv = join_strs(collect_cap_uris(base_rec.routed_capabilities), ", ")
+        let post_text = "[ce://kindly][VERIFIED-OWNER] ${base_rec.req_id} -> [${caps_csv}] | ${llm_out.analysis.summary}"
+        let _ = dispatch_to_foreman_cli(clone_server_config(cfg), post_text, "win")
+        foreman_direct = true
+        final_ref = "ce://foreman#${base_rec.req_id}"
+    }
+
+    let final_rec = ForemanRecord {
+        req_id: base_rec.req_id.clone(),
+        blake3_cid: base_rec.blake3_cid.clone(),
+        caller_id: base_rec.caller_id.clone(),
+        sender_did: base_rec.sender_did.clone(),
+        caller_kind: base_rec.caller_kind.clone(),
+        sender_trust_tier: base_rec.sender_trust_tier.clone(),
+        sender_company_status: base_rec.sender_company_status.clone(),
+        origin_trust: base_rec.origin_trust.clone(),
+        raw_request: base_rec.raw_request.clone(),
+        prompt_summary: base_rec.prompt_summary.clone(),
+        routed_capabilities: base_rec.routed_capabilities.clone(),
+        qwen4_analysis: llm_out.analysis.clone(),
+        reply: llm_out.reply.clone(),
+        status: base_rec.status.clone(),
+        direct_foreman_allowed: base_rec.direct_foreman_allowed,
+        foreman_direct_dispatched: foreman_direct,
+        passkey_required: false,
+        passkey_lock: "None",
+        approve_uri: APPROVE_URI.clone(),
+        foreman_uri: FOREMAN_URI.clone(),
+        review_queue_uri: REVIEW_QUEUE_URI.clone(),
+        foreman_saved: true,
+        foreman_ref: move final_ref,
+        model: "qwen4-35b-a3b",
+        engine_used: llm_out.engine_used.clone(),
+        created_at_s: base_rec.created_at_s,
+    }
+
+    let _ = persist_record(cfg, final_rec.clone())
+
+    let resp = AskSuccessResp {
+        ok: true,
+        req_id: final_rec.req_id,
+        blake3_cid: final_rec.blake3_cid,
+        model: final_rec.model,
+        engine_used: final_rec.engine_used,
+        caller_id: final_rec.caller_id,
+        sender_did: final_rec.sender_did,
+        caller_kind: final_rec.caller_kind,
+        sender_trust_tier: final_rec.sender_trust_tier,
+        sender_company_status: final_rec.sender_company_status,
+        origin_trust: final_rec.origin_trust,
+        status: final_rec.status,
+        direct_foreman_allowed: final_rec.direct_foreman_allowed,
+        foreman_direct_dispatched: final_rec.foreman_direct_dispatched,
+        foreman_saved: final_rec.foreman_saved,
+        foreman_ref: final_rec.foreman_ref,
+        foreman_uri: final_rec.foreman_uri,
+        review_queue_uri: final_rec.review_queue_uri,
+        passkey_required: final_rec.passkey_required,
+        passkey_lock: final_rec.passkey_lock,
+        approve_uri: final_rec.approve_uri,
+        reply: final_rec.reply,
+        qwen4_analysis: final_rec.qwen4_analysis,
+        routed_capabilities: final_rec.routed_capabilities,
+    }
+    ("200 OK", std.json.encode(resp))
+}
+
+priv fn execute_triage_action(cfg: ServerConfig, body: str, promote: bool) -> (str, str) needs { std.sys.Fs, std.sys.Process } {
+    let p = parse_triage_payload(body)
+    let req_id = p.req_id.trim()
+    if req_id.is_empty() {
+        return ("400 Bad Request", kindly_err_json(KindlyError.InvalidInput))
+    }
+    let rq = load_records_jsonl(cfg.review_queue_file)
+    let found_opt: Option<ForemanRecord> = .None
+    for item in rq {
+        if item.req_id == req_id {
+            found_opt = .Some(item.clone())
+            break
+        }
+    }
+    let .Some(target) = found_opt else {
+        return ("404 Not Found", "{\"ok\":false,\"error\":\"NotFound\",\"detail\":\"Review queue request id not found.\"}")
+    }
+
+    let owner_did = if p.owner_did.trim().is_empty() { OWNER_DID_CANONICAL.clone() } else { p.owner_did.trim() }
+    let proof_chk = OwnerProofCheck {
+        owner_did: move owner_did,
+        proof_ref: p.owner_proof_ref.clone(),
+        proof_digest: p.owner_proof_digest.clone(),
+        expected_owner_seal: cfg.owner_seal.clone(),
+    }
+    let updated_res = if promote {
+        try { promote_review_item(target, proof_chk, p.passkey_ref)? }
+    } else {
+        try { dismiss_review_item(target, proof_chk)? }
+    }
+
+    let updated = match updated_res {
+        .Ok(r) => r,
+        .Err(e) => return (error_http_status(e), kindly_err_json(e)),
+    }
+
+    if promote {
+        let post_text = "[ce://kindly][PROMOTED-BY-OWNER][UNTRUSTED-EXTERNAL-SENDER:${updated.sender_did}] ${updated.req_id} | Reason: ${updated.qwen4_analysis.reason_for_request} | Request: ${updated.prompt_summary}"
+        let _ = dispatch_to_foreman_cli(clone_server_config(cfg), post_text, "decision")
+    }
+
+    let _ = persist_record(cfg, updated)
+    ("200 OK", "{\"ok\":true,\"action\":\"${if promote { "promoted" } else { "dismissed" }}\",\"record\":${std.json.encode(updated)}}")
+}
+
+priv fn dispatch_request(
+    raw_req: str,
+    cfg: ServerConfig,
+    holder: std.sync.Shared<std.sync.Mutex<std.sync.Shared<KindlySnapshot>>>,
+) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let first_line_end = raw_req.find("\r\n") catch { NotFound { .. } => raw_req.len() }
+    let first_line = raw_req[0..first_line_end]
+    let sp1 = first_line.find(" ") catch { NotFound { .. } => return build_json_wire("400 Bad Request", "{\"ok\":false,\"error\":\"BadRequest\"}", false) }
+    let method = first_line[0..sp1].clone()
+    let rest = first_line[(sp1 + 1)..first_line.len()]
+    let sp2 = rest.find(" ") catch { NotFound { .. } => rest.len() }
+    let raw_path = rest[0..sp2].clone()
+    let qpos = raw_path.find("?") catch { NotFound { .. } => raw_path.len() }
+    let path = raw_path[0..qpos].clone()
+    let head_only = method == "HEAD"
+
+    // Fail-closed path traversal guard
+    if path.contains("..") || ascii_lower(path).contains("%2e") {
+        return build_json_wire("403 Forbidden", "{\"ok\":false,\"error\":\"PathTraversalDenied\"}", head_only)
+    }
+
+    // Mutating / Live LLM endpoints strictly outside state mutex
+    if method == "POST" {
+        let body = extract_body(raw_req)
+        if path == "/api/kindly/ask" {
+            let (st, j) = execute_live_ask(clone_server_config(cfg), body)
+            refresh_holder(cfg, holder)
+            return build_json_wire(st, j, false)
+        }
+        if path == "/api/kindly/review-queue/promote" {
+            let (st, j) = execute_triage_action(clone_server_config(cfg), body, true)
+            refresh_holder(cfg, holder)
+            return build_json_wire(st, j, false)
+        }
+        if path == "/api/kindly/review-queue/dismiss" {
+            let (st, j) = execute_triage_action(clone_server_config(cfg), body, false)
+            refresh_holder(cfg, holder)
+            return build_json_wire(st, j, false)
+        }
+        return build_json_wire("404 Not Found", "{\"ok\":false,\"error\":\"NotFound\"}", false)
+    }
+
+    // Fast lock-free snapshot reads for GET/HEAD
+    if method != "GET" && method != "HEAD" {
+        return build_json_wire("405 Method Not Allowed", "{\"ok\":false,\"error\":\"MethodNotAllowed\"}", false)
+    }
+
+    if path == "/.well-known/ce-capability.json" {
+        return build_json_wire("200 OK", descriptor_json(), head_only)
+    }
+    if path == "/mcp-tools.json" {
+        return build_json_wire("200 OK", mcp_tools_json(), head_only)
+    }
+    if path == "/api/trana/catalog" {
+        return build_json_wire("200 OK", trana_catalog_json(), head_only)
+    }
+
+    let snap_arc = std.sync.Shared.with_mutex(holder) { mut cur => cur.share() }
+    let wire = std.sync.Shared.with(snap_arc) { s =>
+        if path == "/" || path == "/index.html" {
+            return build_html_wire("200 OK", render_kindly_html(s), head_only)
+        }
+        if path == "/api/health" {
+            return build_json_wire("200 OK", health_json(s), head_only)
+        }
+        if path == "/api/kindly/review-queue" {
+            let pending: u64 = 0
+            for q in s.review_queue {
+                if q.status == "PendingOwnerReview" {
+                    pending += 1
+                }
+            }
+            let r = ReviewQueueResp {
+                ok: true,
+                uri: REVIEW_QUEUE_URI.clone(),
+                anti_impersonation: true,
+                total: s.review_queue.len(),
+                pending_count: pending,
+                items: s.review_queue.clone(),
+            }
+            return build_json_wire("200 OK", std.json.encode(r), head_only)
+        }
+        if path == "/api/kindly/requests" {
+            let r = RequestsFeedResp {
+                ok: true,
+                uri: KINDLY_URI.clone(),
+                total: s.requests.len(),
+                requests: s.requests.clone(),
+            }
+            return build_json_wire("200 OK", std.json.encode(r), head_only)
+        }
+        build_json_wire("404 Not Found", "{\"ok\":false,\"error\":\"NotFound\"}", head_only)
+    }
+    std.sync.Shared.release(move snap_arc)
+    wire
+}
+
+priv fn read_full_http_request(conn: std.os.Fd, mut buf: std.bytes.Bytes, mut tmp: std.bytes.Bytes) -> Option<str> needs { std.sys.Net } {
+    buf.clear()
+    let expected_total: u64 = 0
+    let headers_done = false
+    loop (reads: u64 = 0) {
+        if reads >= 64 || buf.len() >= MAX_BODY_BYTES + 16384 {
+            break
+        }
+        tmp.clear()
+        let n = std.sys.Net.recv_upto(conn, mut tmp, 8192) catch {
+            std.sys.IoError { .. } => 0,
+        }
+        if n == 0 {
+            break
+        }
+        buf.push_bytes(tmp.view_of())
+        if !headers_done {
+            let current = buf.to_str() catch { std.Malformed { .. } => return .None }
+            let hdr_pos = current.find("\r\n\r\n") catch { NotFound { .. } => 99999999 }
+            if hdr_pos != 99999999 {
+                headers_done = true
+                let cl = parse_content_length(current)
+                let clamped = if cl > MAX_BODY_BYTES { MAX_BODY_BYTES } else { cl }
+                expected_total = hdr_pos + 4 + clamped
+            }
+        }
+        if headers_done && buf.len() >= expected_total {
+            break
+        }
+        continue(reads + 1)
+    }
+    if buf.is_empty() {
+        return .None
+    }
+    match try buf.to_str() {
+        .Ok(s) => .Some(move s),
+        .Err(_) => .None,
+    }
+}
+
+priv fn send_all_quiet(conn: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {
+    match try std.sys.Net.send(conn, data) {
+        .Ok(()) => true,
+        .Err(_) => false,
+    }
+}
+
+priv fn run_worker(
+    move rx: std.sync.Receiver<std.os.Fd>,
+    cfg: ServerConfig,
+    move holder: std.sync.Shared<std.sync.Mutex<std.sync.Shared<KindlySnapshot>>>,
+) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let tmp = std.bytes.Bytes.with_capacity(2048)
+    loop (handled: u64 = 0) {
+        let conn = rx.recv() catch {
+            std.sync.ChannelClosed { .. } => break
+        }
+        if read_full_http_request(conn, mut buf, mut tmp) is .Some(raw_req) {
+            let wire = dispatch_request(raw_req, clone_server_config(cfg), holder)
+            let _ = send_all_quiet(conn, wire.view_of())
+        }
+        std.sys.Net.close_quiet(move conn)
+        continue(handled + 1)
+    }
+    std.sync.Receiver.release(move rx)
+    std.sync.Shared.release_mutex_with(move holder) { move cur =>
+        std.sync.Shared.release(move cur)
+    }
+}
+
+pub fn serve_http(cfg: ServerConfig) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let initial = load_snapshot(clone_server_config(cfg))
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: cfg.port }
+    let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 256 }
+    let listener = std.sys.Net.listen(addr, opts) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("ce-kindly-blood: failed to bind 127.0.0.1:${cfg.port}")
+            return 1
+        }
+    }
+    std.sys.Stdio.eprintln("ce-kindly-blood v${KINDLY_VERSION} (${KINDLY_ENGINE}, ${WORKER_COUNT} workers) listening on 127.0.0.1:${cfg.port} -> ce://kindly [anti_impersonation=true, primary_model=qwen4-35b-a3b]")
+
+    let holder: std.sync.Shared<std.sync.Mutex<std.sync.Shared<KindlySnapshot>>> =
+        std.sync.Shared.new_mutex(std.sync.Shared.new(move initial))
+    let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(256)
+    let conn_sink = conn_ch.sink()
+
+    std.sync.Channel.with_receiver(conn_ch) { conn_rx =>
+        scope {
+            let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+            for _w in 0..WORKER_COUNT {
+                let t = fork {
+                    let w_rx = conn_rx.share()
+                    let w_h = holder.share()
+                    run_worker(move w_rx, clone_server_config(cfg), move w_h)
+                }
+                workers.push_linear(move t)
+            }
+
+            loop (accepted: u64 = 1) {
+                if accepted == 0 {
+                    break
+                }
+                let conn = std.sys.Net.accept(listener) catch {
+                    std.sys.IoError { .. } => continue(accepted + 1),
+                }
+                match conn_sink.send(move conn) {
+                    .Ok(()) => {},
+                    .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
+                    .Err(.Closed { item }) => {
+                        std.sys.Net.close_quiet(move item)
+                        break
+                    },
+                }
+                continue(accepted + 1)
+            }
+
+            std.sync.Sink.close(conn_sink)
+            workers.drain_with { move t => std.tasks.Task.join_ok(move t) }
+        }
+    }
+    std.sync.Sink.release(move conn_sink)
+    std.sync.Channel.close_drain(move conn_ch) { move fd => std.sys.Net.close_quiet(move fd) }
+    std.sync.Shared.release_mutex_with(move holder) { move cur =>
+        std.sync.Shared.release(move cur)
+    }
+    std.sys.Net.close_quiet(move listener)
+    0
+}

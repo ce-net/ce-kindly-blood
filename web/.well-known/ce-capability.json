@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "protocol": "TRANA-CAP-CONTENT-1.0",
+  "cell": "cell:ce.kindly@1.0.0",
+  "slug": "kindly",
+  "ce_uri": "ce://kindly",
+  "title": "Kindly — The AI Agent for AI Agents & Humans on CE-Net",
+  "kind": "agent.concierge@1",
+  "license": "MIT",
+  "engine": "pure-blood-0.0.26",
+  "primary_model": "qwen4-35b-a3b",
+  "foreman_uri": "ce://foreman",
+  "approve_uri": "ce://approve",
+  "review_queue_uri": "ce://kindly#review-queue",
+  "anti_impersonation": true,
+  "non_owner_direct_foreman": false,
+  "passkey_locks": ["Pay", "SignLegal", "PermanentDelete", "ExternalSend"],
+  "catalog_path": "/api/trana/catalog",
+  "mcp_tools_path": "/mcp-tools.json"
+}

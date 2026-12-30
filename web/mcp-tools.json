@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "server": "ce://kindly",
+  "cell": "cell:ce.kindly@1.0.0",
+  "license": "MIT",
+  "engine": "pure-blood-0.0.26",
+  "model": "qwen4-35b-a3b",
+  "tools": [
+    {
+      "name": "kindly_ask",
+      "method": "POST",
+      "path": "/api/kindly/ask",
+      "uri": "ce://kindly/api/kindly/ask",
+      "description": "Analyze and route any CE-Net request using live Qwen4-35B-A3B. Non-owners are quarantined into Owner Review Triage (UNTRUSTED_EXTERNAL_MESSAGE); direct Foreman dispatch requires VerifiedOwnerLeif cryptographic proof."
+    },
+    {
+      "name": "kindly_review_queue",
+      "method": "GET",
+      "path": "/api/kindly/review-queue",
+      "uri": "ce://kindly/api/kindly/review-queue",
+      "description": "List identity-tagged incoming external requests with Qwen4 analysis awaiting owner triage."
+    },
+    {
+      "name": "kindly_promote",
+      "method": "POST",
+      "path": "/api/kindly/review-queue/promote",
+      "uri": "ce://kindly/api/kindly/review-queue/promote",
+      "description": "Owner-only promotion of a triaged external request into ce://foreman preserving external sender attribution."
+    },
+    {
+      "name": "kindly_requests",
+      "method": "GET",
+      "path": "/api/kindly/requests",
+      "uri": "ce://kindly/api/kindly/requests",
+      "description": "Inspect sanitized BLAKE3 request receipts."
+    }
+  ]
+}

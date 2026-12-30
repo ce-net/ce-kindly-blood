@@ -1,0 +1,15 @@
+[Unit]
+Description=CE-Net Pure Blood 0.0.26 Kindly Concierge (cell:ce.kindly@1.0.0, ce://kindly, Qwen4-35B-A3B + Anti-Impersonation Owner Triage)
+After=network.target
+
+[Service]
+Type=simple
+Environment=CE_KINDLY_HOST=127.0.0.1
+Environment=CE_KINDLY_PORT=19848
+ExecStart=%h/.local/bin/ce-kindly-http serve --host 127.0.0.1 --port 19848
+Restart=always
+RestartSec=3
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target
